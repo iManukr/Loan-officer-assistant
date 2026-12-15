@@ -16,6 +16,7 @@ from assistant_core.calendar import apply_calendar_proposal, find_conflict, sugg
 from assistant_core.classification import CATEGORIES, classify_result
 from assistant_core.data import DATA_DIR, ROOT, load_dataset, load_json
 from assistant_core.groq_assistant import (canonical_chat_command,
+                                           answer_project_question,
                                            draft_email_body,
                                            interpret_chat_request,
                                            write_summary_note)
@@ -463,6 +464,15 @@ def assistant_reply(body: AssistantRequest):
         calendar_today = load_json(DATA_DIR / "calendar.json").get("today", "2026-01-01")
         plan = interpret_chat_request(message, applicants, today=calendar_today)
         if plan:
+            if plan.get("intent") == "project_question":
+                question = plan.get("request") or message
+                answer = answer_project_question(question, applicants)
+                if answer:
+                    audit_event("assistant_project_question", guardrail="local_project_docs_only",
+                                action_status="READ_ONLY_ANSWER", validation="PASSED")
+                    return {"reply": answer, "source": "project_documentation"}
+                return {"reply": "I couldn’t get a grounded answer from the project notes just now. Try again, or check README.md and DECISIONS.md.",
+                        "source": "project_documentation_unavailable"}
             normalized = canonical_chat_command(plan)
             if normalized:
                 message = normalized
