@@ -14,8 +14,9 @@ The first pass is implemented as a standard-library-only Python CLI in
 - `guardrails.py`: shared validation, injection detection, privacy checks,
   approval checks, uncertainty statuses, output checks, and PII-minimized audit
 
-It is deliberately rules-based and runs locally: there is no external AI
-inference path. Transaction descriptions are untrusted data. Instruction-like
+The assessment is deliberately rules-based and runs locally. The optional Groq
+chat path interprets user requests and can draft wording for summaries and
+emails; it does not calculate scores or classifications. Transaction descriptions are untrusted data. Instruction-like
 tails are detected, audited, and excluded from rule matching; the rest of the
 transaction continues to be processed.
 
@@ -58,6 +59,36 @@ approval; conflicting slots include alternatives. Give an exact date and time
 for bookings—vague phrases such as “tomorrow afternoon” prompt a clarification.
 Email proposals are saved to `outbox/` only after approval and are never sent.
 
+### Optional Groq chat assistance
+
+Applicant scoring, transaction classification, amounts, calendar availability,
+and decision status remain calculated or checked locally. With `GROQ_API_KEY`,
+the staff chatbot uses Groq to interpret chat requests for summaries, bookings,
+meeting moves, and email drafts. Groq can also draft summary wording from coarse
+signals and prepare email body text. The exact email draft is shown for review;
+calendar changes and email saving still require the existing explicit approval.
+Groq cannot write to the calendar or outbox directly. Invalid/unavailable model
+responses fall back to the current local command handling and email template.
+
+Chat text is sent to Groq after masking known applicant names/contact details.
+The summary wording request excludes identifiers, transaction descriptions,
+exact amounts, and scores. Review data handling requirements before using real
+applicant data. No key means no external API request.
+
+Set `GROQ_API_KEY` in the server environment. The default model is Groq's
+`openai/gpt-oss-120b`; optionally set `GROQ_MODEL` to another model enabled for
+your account. In PowerShell, set the key in the same terminal before starting
+Uvicorn:
+
+```powershell
+$env:GROQ_API_KEY = "your-new-groq-api-key"
+.\.venv\Scripts\python.exe -m uvicorn web_app:app --reload
+```
+
+Keep the key out of source control and out of browser code. This prototype uses
+synthetic data. Before using real applicant data, review the provider's data
+handling terms and your organization's privacy requirements.
+
 ### Vercel preview
 
 Vercel can serve the FastAPI dashboard using the configured `web_app:app`
@@ -99,7 +130,8 @@ human review.
   stays intact and the rest of the transaction is processed.
 - **Privacy:** applicant identifiers stay in local files. Masking removes names,
   phone numbers, emails, and person-to-person counterparties; outbound payload
-  validation fails closed. No external inference call exists in this build.
+  validation fails closed. The optional Groq summary path sends only coarse,
+  derived assessment signals, never identifiers or transaction descriptions.
 - **Human oversight:** scores are deterministic heuristics, not repayment
   probabilities. High-risk assessments require review. When business income
   cannot be established, the status is `INSUFFICIENT_DATA` and no amount is

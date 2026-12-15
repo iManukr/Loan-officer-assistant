@@ -15,6 +15,10 @@ from pydantic import BaseModel, Field
 from assistant_core.calendar import apply_calendar_proposal, find_conflict, suggestions
 from assistant_core.classification import CATEGORIES, classify_result
 from assistant_core.data import DATA_DIR, ROOT, load_dataset, load_json
+from assistant_core.groq_assistant import (canonical_chat_command,
+                                           draft_email_body,
+                                           interpret_chat_request,
+                                           write_summary_note)
 from assistant_core.guardrails import (GuardrailError, audit_event,
                                        authorize_action, validate_text_input)
 from assistant_core.outbox import save_draft
@@ -172,19 +176,25 @@ def create_draft(body: DraftRequest):
             request = validate_text_input(body.request, max_length=500)
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        email_body = draft_email_body(request, person, applicants)
+        if email_body is None:
+            email_body = f"Hello,\n\nCould you please share {request.rstrip('?.!')}?\n\nThank you."
+        subject = "Request for recent receipts"
         token = secrets.token_urlsafe(32)
         # Purge expired proposals and bind approval to this exact applicant/request.
         now = time.monotonic()
         for key in [key for key, value in _pending_email_approvals.items() if value["expires"] <= now]:
             _pending_email_approvals.pop(key, None)
         _pending_email_approvals[token] = {"applicant_id": person["applicant_id"],
-                                           "request": request, "expires": now + 300}
+                                           "request": request, "body": email_body,
+                                           "subject": subject, "expires": now + 300}
         audit_event("email_proposal", applicant_id=person["applicant_id"],
                     guardrail="approval_token_issued", action_status="PENDING_APPROVAL",
                     approval_status="PENDING_APPROVAL", validation="PASSED")
         return {"saved": False, "sent": False, "status": "PENDING_APPROVAL",
                 "approval_status": "PENDING_APPROVAL", "approval_token": token,
                 "proposal": {"recipient": person["email"], "request": request,
+                             "subject": subject, "body": email_body,
                              "destination": "local outbox only", "will_send": False}}
     proposal = _pending_email_approvals.pop(body.approval_token or "", None)
     if (proposal is None or proposal["expires"] <= time.monotonic()
@@ -194,10 +204,10 @@ def create_draft(body: DraftRequest):
                     guardrail="approval_token", action_status="BLOCKED",
                     approval_status="INVALID_OR_EXPIRED", validation="FAILED")
         raise HTTPException(status_code=400, detail="A current approval token for this exact draft proposal is required")
-    subject = "Request for recent receipts"
     try:
         request = validate_text_input(proposal["request"], max_length=500)
-        email_body = f"Hello,\n\nCould you please share {request.rstrip('?.!')}?\n\nThank you."
+        email_body = proposal["body"]
+        subject = proposal["subject"]
         authorize_action("email", approved=True, proposal_presented=True,
                          applicant_id=person["applicant_id"])
         path = save_draft(person, email_body, subject, approved=True, proposal_presented=True)
@@ -373,6 +383,13 @@ def assistant_reply(body: AssistantRequest):
                 # A new command replaces the pending clarification.
                 _assistant_contexts.pop(session_id, None)
     rows, _, applicants = dataset()
+    if os.getenv("GROQ_API_KEY", "").strip():
+        calendar_today = load_json(DATA_DIR / "calendar.json").get("today", "2026-01-01")
+        plan = interpret_chat_request(message, applicants, today=calendar_today)
+        if plan:
+            normalized = canonical_chat_command(plan)
+            if normalized:
+                message = normalized
     match = re.search(r"A-10[123]", message, re.I)
 
     # Actions are parsed before applicant lookup so scheduling/email requests
@@ -400,6 +417,8 @@ def assistant_reply(body: AssistantRequest):
                     "kind": "email", "token": proposal["approval_token"],
                     "recipient": proposal["proposal"]["recipient"],
                     "request": proposal["proposal"]["request"],
+                    "subject": proposal["proposal"]["subject"],
+                    "body": proposal["proposal"]["body"],
                     "destination": proposal["proposal"]["destination"],
                 }}
 
@@ -505,8 +524,17 @@ def assistant_reply(body: AssistantRequest):
             return {"reply": "Which applicant would you like me to summarize? Choose a sample profile below.",
                     "choices": ["A-101", "A-102", "A-103"]}
         person = applicant_by_id(match.group().upper(), applicants)
-        payload = applicant_payload(person, rows)
-        return {"reply": payload["summary"], "applicant_id": person["applicant_id"]}
+        assessment = applicant_summary(person, rows)
+        local_summary = format_summary(person, assessment)
+        note = write_summary_note(assessment, person)
+        if note:
+            reply = (f"{local_summary}\n\nAI-drafted wording for officer review:\n{note}\n\n"
+                     "Check this wording against the local assessment. The officer makes the final decision.")
+            source = "local_assessment_plus_groq_draft"
+        else:
+            reply = local_summary
+            source = "local_rules_only"
+        return {"reply": reply, "applicant_id": person["applicant_id"], "summary_source": source}
     audit_event("assistant_request", guardrail="read_only_tool_scope",
                 action_status="NO_SIDE_EFFECT", validation="PASSED")
     return {"reply": "I can summarize an applicant by ID. Try ‘Summarize A-102’. Calendar changes and email drafts require an explicit review and approval."}

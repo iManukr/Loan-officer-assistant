@@ -81,7 +81,7 @@ async function draftEmail(person) {
   if(request===null||!request.trim())return;
   try {
     const pending=await api('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({applicant_id:person.applicant_id,request,approved:false})});
-    const approved=window.confirm(`Approve this exact draft proposal?\nTo: ${pending.proposal.recipient}\nRequest: ${pending.proposal.request}\nDestination: ${pending.proposal.destination}\nIt will not be sent.`);
+    const approved=window.confirm(`Approve this exact draft proposal?\nTo: ${pending.proposal.recipient}\nSubject: ${pending.proposal.subject}\n\n${pending.proposal.body}\n\nDestination: ${pending.proposal.destination}\nIt will not be sent.`);
     if(!approved){
       await api('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({applicant_id:person.applicant_id,request,approved:false,approval_token:pending.approval_token})});
       return;
@@ -93,7 +93,7 @@ async function draftEmail(person) {
 }
 async function sendAssistant(message) {
   if(!message.trim())return;
-  const response=$('#assistant-response'); response.hidden=false; response.textContent='Reviewing the local statement data…';
+  const response=$('#assistant-response'); response.hidden=false; response.textContent='Preparing your request…';
   try {
     const data=await api('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,session_id:assistantSession})});
     renderAssistantResponse(response,data);
@@ -108,7 +108,7 @@ function renderAssistantResponse(response,data) {
     return;
   }
   let summary='';
-  if(action.kind==='email') summary=`<div class="action-detail"><strong>Email draft for ${escapeHtml(action.recipient)}</strong><span>Request: ${escapeHtml(action.request)}</span><span>Destination: ${escapeHtml(action.destination)} · will not be sent</span></div>`;
+  if(action.kind==='email') summary=`<div class="action-detail"><strong>Email draft for ${escapeHtml(action.recipient)}</strong><span>Request: ${escapeHtml(action.request)}</span><span>Subject: ${escapeHtml(action.subject)}</span><div style="white-space:pre-wrap;font-size:9px">${escapeHtml(action.body)}</div><span>Destination: ${escapeHtml(action.destination)} · will not be sent</span></div>`;
   if(action.kind==='calendar') {
     const [date,startTime]=action.start.split('T'),endTime=action.end.split('T')[1];
     const dateLabel=new Date(`${date}T12:00:00Z`).toLocaleDateString('en-KE',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
