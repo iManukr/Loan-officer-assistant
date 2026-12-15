@@ -5,7 +5,7 @@ const initials = name => name.split(' ').slice(0,2).map(part => part[0]).join(''
 const $ = selector => document.querySelector(selector);
 let applicants = [];
 let toastTimer;
-const assistantSession = sessionStorage.getItem('sautiAssistantSession') || (() => {
+let assistantSession = sessionStorage.getItem('sautiAssistantSession') || (() => {
   const value = crypto.randomUUID(); sessionStorage.setItem('sautiAssistantSession', value); return value;
 })();
 
@@ -100,6 +100,14 @@ async function sendAssistant(message) {
   turn.append(userMessage,response); transcript.append(turn); turn.scrollIntoView({block:'nearest',behavior:'smooth'});
   try {
     const data=await api('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,session_id:assistantSession})});
+    if(data.session_ended){
+      transcript.replaceChildren();
+      const ended=document.createElement('div'); ended.className='assistant-response assistant-session-ended'; ended.textContent=data.reply;
+      transcript.append(ended); transcript.hidden=false;
+      assistantSession=crypto.randomUUID(); sessionStorage.setItem('sautiAssistantSession',assistantSession);
+      $('#assistant-form').scrollIntoView({block:'nearest',behavior:'smooth'});
+      return;
+    }
     renderAssistantResponse(response,data);
     $('#assistant-form').scrollIntoView({block:'nearest',behavior:'smooth'});
   }

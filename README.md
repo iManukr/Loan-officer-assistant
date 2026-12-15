@@ -75,6 +75,10 @@ The summary wording request excludes identifiers, transaction descriptions,
 exact amounts, and scores. Review data handling requirements before using real
 applicant data. No key means no external API request.
 
+Type `quit` (or `exit`) in Ask Sauti to end the current chat and discard its
+follow-up context and unapproved calendar/email proposals. Previously approved
+or saved actions are not undone.
+
 Set `GROQ_API_KEY` in the server environment. The default model is Groq's
 `openai/gpt-oss-120b`; optionally set `GROQ_MODEL` to another model enabled for
 your account. In PowerShell, set the key in the same terminal before starting

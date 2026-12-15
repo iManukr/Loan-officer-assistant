@@ -322,7 +322,7 @@ def _move_date_time(text, today):
     return datetime.combine(date, datetime.min.time()).replace(hour=hour, minute=minute)
 
 
-def _calendar_proposal(event, *, applicant_id=None, replace_event_id=None):
+def _calendar_proposal(event, *, applicant_id=None, replace_event_id=None, session_id=None):
     if VERCEL_READ_ONLY:
         return {"reply": "This Vercel preview can check calendar availability, but it cannot persist changes to calendar.json. Run the app locally to apply an approved change.",
                 "status": "READ_ONLY"}
@@ -330,7 +330,8 @@ def _calendar_proposal(event, *, applicant_id=None, replace_event_id=None):
     now = _proposal_expiry(_pending_calendar_approvals)
     _pending_calendar_approvals[token] = {
         "event": event, "applicant_id": applicant_id,
-        "replace_event_id": replace_event_id, "expires": now + 300,
+        "replace_event_id": replace_event_id, "session_id": session_id,
+        "expires": now + 300,
     }
     audit_event("calendar_proposal", applicant_id=applicant_id,
                 guardrail="approval_token_issued", action_status="PENDING_APPROVAL",
@@ -395,6 +396,20 @@ def assistant_reply(body: AssistantRequest):
     except GuardrailError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     session_id = body.session_id
+    if message.casefold() in {"quit", "/quit", "exit", "/exit", "end chat", "cancel chat"}:
+        if session_id:
+            _assistant_contexts.pop(session_id, None)
+            for token, proposal in list(_pending_email_approvals.items()):
+                if proposal.get("session_id") == session_id:
+                    _pending_email_approvals.pop(token, None)
+            for token, proposal in list(_pending_calendar_approvals.items()):
+                if proposal.get("session_id") == session_id:
+                    _pending_calendar_approvals.pop(token, None)
+        audit_event("assistant_session_ended", guardrail="quit_command",
+                    action_status="CANCELLED", approval_status="PENDING_ACTIONS_CANCELLED",
+                    validation="PASSED")
+        return {"reply": "Chat ended. Unapproved actions from this chat were cancelled. Send a new message to start again.",
+                "session_ended": True}
     rows, _, applicants = dataset()
     if session_id:
         now = time.monotonic()
@@ -473,6 +488,8 @@ def assistant_reply(body: AssistantRequest):
             return {"reply": "This Vercel preview cannot save email drafts to the local outbox. Run the app locally to prepare and save an approved draft.",
                     "status": "READ_ONLY"}
         proposal = create_draft(DraftRequest(applicant_id=match.group().upper(), request=request))
+        if session_id:
+            _pending_email_approvals[proposal["approval_token"]]["session_id"] = session_id
         return {"reply": "Review the draft proposal. It will be saved to the local outbox only and will not be sent.",
                 "status": "PENDING_APPROVAL", "pending_action": {
                     "kind": "email", "token": proposal["approval_token"],
@@ -539,7 +556,7 @@ def assistant_reply(body: AssistantRequest):
         return _calendar_proposal({"title": event["title"], "start": new_start.isoformat(timespec="minutes"),
                                    "end": new_end.isoformat(timespec="minutes")},
                                   applicant_id=move_applicant["applicant_id"] if move_applicant else None,
-                                  replace_event_id=event["id"])
+                                  replace_event_id=event["id"], session_id=session_id)
 
     if re.search(r"\b(?:book|schedule|set up)\b", message, re.I):
         if not match:
@@ -574,7 +591,7 @@ def assistant_reply(body: AssistantRequest):
         event = {"title": f"Follow-up call: {person['applicant_id']}",
                  "start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes"),
                  "attendees": [person["email"]]}
-        return _calendar_proposal(event, applicant_id=person["applicant_id"])
+        return _calendar_proposal(event, applicant_id=person["applicant_id"], session_id=session_id)
 
     summary_intent = bool(re.search(r"\b(?:summar(?:y|ize|ise)?|score|risk|applicant)\b", message, re.I))
     if summary_intent:
