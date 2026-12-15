@@ -1,45 +1,65 @@
 """Optional Groq help for chat parsing and bounded applicant wording."""
 import json
+import logging
 import os
 import re
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+
+from openai import OpenAI, OpenAIError
 
 from .guardrails import (PrivacyError, audit_event, mask_sensitive_text,
                          validate_outbound_payload)
 
 
-GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_MODEL = "openai/gpt-oss-120b"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+DEFAULT_MODEL = "openai/gpt-oss-20b"
 ALLOWED_INTENTS = {"summary", "book", "move", "email", "other"}
+logger = logging.getLogger(__name__)
 
 
 def _complete(system: str, user: str, *, max_tokens: int = 250) -> str | None:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
+        logger.warning("Groq request skipped: GROQ_API_KEY is not configured")
         return None
-    payload = {
-        "model": os.getenv("GROQ_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL,
-        "temperature": 0,
-        "max_completion_tokens": max_tokens,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-    }
-    request = Request(
-        GROQ_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        method="POST",
-    )
+    model = os.getenv("GROQ_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
     try:
-        with urlopen(request, timeout=15) as response:
-            result = json.loads(response.read(100_000).decode("utf-8"))
-        text = result["choices"][0]["message"]["content"]
-        return text.strip() if isinstance(text, str) else None
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError):
-        return None
+        client = OpenAI(
+            api_key=api_key,
+            base_url=GROQ_BASE_URL,
+            timeout=15,
+            max_retries=0,
+        )
+        response = client.responses.create(
+            model=model,
+            instructions=system,
+            input=user,
+            max_output_tokens=max_tokens,
+            temperature=0,
+            store=False,
+        )
+        text = response.output_text
+        if isinstance(text, str) and text.strip():
+            logger.info(
+                "Groq Responses API request completed (model=%s, request_id=%s)",
+                model,
+                response.id,
+            )
+            return text.strip()
+        logger.warning(
+            "Groq Responses API returned no text (model=%s, request_id=%s, status=%s)",
+            model,
+            response.id,
+            response.status,
+        )
+    except OpenAIError as exc:
+        logger.warning(
+            "Groq Responses API request failed (error=%s, status=%s)",
+            type(exc).__name__,
+            getattr(exc, "status_code", None),
+        )
+    except (ValueError, TypeError, AttributeError) as exc:
+        logger.warning("Groq Responses API response could not be read (error=%s)", type(exc).__name__)
+    return None
 
 
 def interpret_chat_request(message: str, applicants: list[dict], *, today: str) -> dict | None:
