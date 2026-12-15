@@ -409,7 +409,9 @@ def assistant_reply(body: AssistantRequest):
                 if not starts_new_request:
                     answer = _summary_followup_reply(context["applicant_id"], message, rows, applicants)
                     if answer:
-                        context["expires"] = now + 600
+                        # A completed follow-up answers the current task. Drop its
+                        # applicant context so the next message starts independently.
+                        _assistant_contexts.pop(session_id, None)
                         return answer
                 _assistant_contexts.pop(session_id, None)
                 context = None

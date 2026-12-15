@@ -224,10 +224,15 @@ class GuardrailsTests(unittest.TestCase):
                 message="Summarise applicant A-102.", session_id=session_id))
             follow_up = web_app.assistant_reply(web_app.AssistantRequest(
                 message="Is their income regular?", session_id=session_id))
+            next_message = web_app.assistant_reply(web_app.AssistantRequest(
+                message="What about betting?", session_id=session_id))
         self.assertEqual(first["applicant_id"], "A-102")
         self.assertTrue(follow_up["follow_up"])
         self.assertEqual(follow_up["applicant_id"], "A-102")
         self.assertIn("3 of 3 active months", follow_up["reply"])
+        self.assertTrue(follow_up["follow_up"])
+        self.assertNotIn("applicant_id", next_message)
+        self.assertNotIn(session_id, web_app._assistant_contexts)
         web_app._assistant_contexts.pop(session_id, None)
 
     def test_month_abbreviation_booking_displays_calendar_conflict(self):
