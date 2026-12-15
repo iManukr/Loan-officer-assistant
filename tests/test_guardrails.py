@@ -245,6 +245,29 @@ class GuardrailsTests(unittest.TestCase):
                         self.assertEqual(result["status"], "PENDING_APPROVAL")
                         self.assertEqual(result["pending_action"]["start"], expected_start)
 
+
+    def test_vercel_preview_does_not_offer_nonpersistent_writes(self):
+        calendar_path = Path(__file__).resolve().parents[1] / "data" / "calendar.json"
+        original_calendar = calendar_path.read_text(encoding="utf-8")
+        web_app._pending_calendar_approvals.clear()
+        web_app._pending_email_approvals.clear()
+        with patch("web_app.VERCEL_READ_ONLY", True):
+            booking = web_app.assistant_reply(web_app.AssistantRequest(
+                message="Book a 30-minute follow-up with A-103 on 2026-12-21 at 09:00"))
+            email = web_app.assistant_reply(web_app.AssistantRequest(
+                message="Email A-101 asking for receipts"))
+            direct_draft = web_app.create_draft(web_app.DraftRequest(
+                applicant_id="A-101", request="receipts", approved=True,
+                approval_token="nonpersistent-preview-test"))
+        self.assertEqual(booking["status"], "READ_ONLY")
+        self.assertIsNone(booking.get("pending_action"))
+        self.assertEqual(email["status"], "READ_ONLY")
+        self.assertIsNone(email.get("pending_action"))
+        self.assertEqual(direct_draft["status"], "READ_ONLY")
+        self.assertEqual(calendar_path.read_text(encoding="utf-8"), original_calendar)
+        self.assertFalse(web_app._pending_calendar_approvals)
+        self.assertFalse(web_app._pending_email_approvals)
+
     def test_calendar_conflict_check_handles_legacy_event_without_id(self):
         events = [{"title": "Legacy follow-up", "start": "2026-12-15T16:00",
                    "end": "2026-12-15T16:30"}]

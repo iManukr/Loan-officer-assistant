@@ -1,5 +1,6 @@
 """FastAPI interface for the local loan officer assistant."""
 from pathlib import Path
+import os
 import secrets
 import time
 import re
@@ -21,6 +22,7 @@ from assistant_core.scoring import applicant_summary, format_summary
 
 app = FastAPI(title="Sauti · Loan Officer Workspace", docs_url="/api/docs")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+VERCEL_READ_ONLY = os.getenv("VERCEL") == "1"
 _pending_email_approvals = {}
 _pending_calendar_approvals = {}
 _assistant_contexts = {}
@@ -153,6 +155,9 @@ class DraftRequest(BaseModel):
 def create_draft(body: DraftRequest):
     _, _, applicants = dataset()
     person = applicant_by_id(body.applicant_id, applicants)
+    if VERCEL_READ_ONLY:
+        return {"saved": False, "sent": False, "status": "READ_ONLY",
+                "reply": "This Vercel preview cannot persist email drafts to the local outbox. Run the app locally to save an approved draft."}
     if body.approval_token and not body.approved:
         proposal = _pending_email_approvals.pop(body.approval_token, None)
         if proposal is None or proposal["applicant_id"] != person["applicant_id"]:
@@ -308,6 +313,9 @@ def _move_date_time(text, today):
 
 
 def _calendar_proposal(event, *, applicant_id=None, replace_event_id=None):
+    if VERCEL_READ_ONLY:
+        return {"reply": "This Vercel preview can check calendar availability, but it cannot persist changes to calendar.json. Run the app locally to apply an approved change.",
+                "status": "READ_ONLY"}
     token = secrets.token_urlsafe(32)
     now = _proposal_expiry(_pending_calendar_approvals)
     _pending_calendar_approvals[token] = {
@@ -383,6 +391,9 @@ def assistant_reply(body: AssistantRequest):
                                                   "expires": time.monotonic() + 600}
             return {"reply": "What should the email ask for? I’ll show you the exact draft before anything is saved."}
         request = request_match.group(1).strip().rstrip("?.! ")
+        if VERCEL_READ_ONLY:
+            return {"reply": "This Vercel preview cannot save email drafts to the local outbox. Run the app locally to prepare and save an approved draft.",
+                    "status": "READ_ONLY"}
         proposal = create_draft(DraftRequest(applicant_id=match.group().upper(), request=request))
         return {"reply": "Review the draft proposal. It will be saved to the local outbox only and will not be sent.",
                 "status": "PENDING_APPROVAL", "pending_action": {
@@ -508,6 +519,8 @@ class AssistantApprovalRequest(BaseModel):
 
 @app.post("/api/assistant/approve")
 def approve_assistant_action(body: AssistantApprovalRequest):
+    if VERCEL_READ_ONLY:
+        raise HTTPException(status_code=409, detail="This Vercel preview is read-only. No calendar change or email draft was saved.")
     if body.token in _pending_calendar_approvals:
         proposal = _pending_calendar_approvals.pop(body.token)
         if proposal["expires"] <= time.monotonic():

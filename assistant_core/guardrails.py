@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import hashlib
 import math
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,7 +60,12 @@ def audit_event(operation: str, *, applicant_id: str | None = None,
         "approval_status": _safe_label(approval_status),
         "validation": _safe_label(validation),
     }
-    target = audit_path or ROOT / "reports" / "audit.jsonl"
+    if audit_path is not None:
+        target = audit_path
+    elif os.getenv("VERCEL") == "1":
+        target = Path("/tmp/sauti-reports/audit.jsonl")
+    else:
+        target = ROOT / "reports" / "audit.jsonl"
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(event, ensure_ascii=True) + "\n")

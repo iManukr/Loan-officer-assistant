@@ -58,6 +58,18 @@ approval; conflicting slots include alternatives. Give an exact date and time
 for bookings—vague phrases such as “tomorrow afternoon” prompt a clarification.
 Email proposals are saved to `outbox/` only after approval and are never sent.
 
+### Vercel preview
+
+Vercel can serve the FastAPI dashboard using the configured `web_app:app`
+entry point and Python 3.14 runtime. Run `vercel dev` for a local Vercel-style
+preview, then `vercel` for a preview deployment or `vercel --prod` for
+production. The Vercel deployment is intentionally read-only for calendar and
+email actions: its function filesystem does not persist writes to
+`data/calendar.json` or `outbox/`. It can display sample data and check
+availability, but it will tell the officer to run locally before saving an
+approved change or draft. The Vercel preview is for the supplied fictional
+data only; this app has no sign-in or customer identity verification.
+
 The customer-facing progress demo is at `/customer` (for example,
 `/customer?applicant=A-102`). Its profile switcher uses fictional sample
 applications. The local prototype has no sign-in or identity verification, so
