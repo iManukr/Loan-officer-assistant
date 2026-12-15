@@ -101,6 +101,7 @@ async function sendAssistant(message) {
   try {
     const data=await api('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,session_id:assistantSession})});
     renderAssistantResponse(response,data);
+    $('#assistant-form').scrollIntoView({block:'nearest',behavior:'smooth'});
   }
   catch(error){response.textContent=error.message;}
 }

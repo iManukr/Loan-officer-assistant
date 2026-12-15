@@ -604,9 +604,9 @@ def assistant_reply(body: AssistantRequest):
                 action_status="NO_SIDE_EFFECT", validation="PASSED")
     reply = (
         "I’m Sauti. I can summarize an applicant, book a follow-up call, move an existing meeting, "
-        "or prepare an email draft. GPT-OSS can help interpret natural language when enabled; local "
-        "checks handle applicant details, calendar conflicts, and approvals.\n\n"
-        "I use only the local calendar.json file, check for clashes, and suggest open times. I ask "
+        "or prepare an email draft. GPT-OSS can help interpret requests and phrase summaries or "
+        "drafts; locally stored applicant records and calendar.json remain the source of facts.\n\n"
+        "I check the local calendar for clashes and suggest open times. I ask "
         "before saving any calendar change. Emails are never sent; approved drafts go only to the "
         "local outbox/ folder. If a request is missing an applicant, meeting, date, or time, I’ll ask "
         "you instead of guessing."
