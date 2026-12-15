@@ -10,6 +10,7 @@ from assistant_core.calendar import apply_calendar_proposal, find_conflict
 from assistant_core.classification import classify, classify_result
 from assistant_core.data import load_dataset
 from assistant_core.evaluation import evaluate
+from assistant_core.groq_assistant import canonical_chat_command
 from assistant_core.guardrails import (
     GuardrailError, PrivacyError, audit_event, authorize_action,
     decision_status, detect_prompt_injection, mask_outbound_payload,
@@ -205,6 +206,29 @@ class GuardrailsTests(unittest.TestCase):
         result = web_app.assistant_reply(web_app.AssistantRequest(message="Book a call with A-103 tomorrow afternoon"))
         self.assertIsNone(result.get("pending_action"))
         self.assertIn("exact date and start time", result["reply"])
+
+    def test_groq_partial_plan_keeps_original_followup_details(self):
+        self.assertEqual(canonical_chat_command({"intent": "email", "applicant_id": None,
+                                                  "request": "last three months of receipts"}), "")
+        self.assertEqual(canonical_chat_command({"intent": "book", "applicant_id": "A-103",
+                                                  "date": None, "time": None}), "")
+        self.assertEqual(canonical_chat_command({"intent": "move", "applicant_id": None,
+                                                  "old_date": None, "old_time": "15:00",
+                                                  "date": "2026-12-18", "time": None}), "")
+
+    def test_summary_followup_uses_last_applicant_context(self):
+        session_id = "sauti-followup-session"
+        web_app._assistant_contexts.pop(session_id, None)
+        with patch("web_app.os.getenv", return_value=""), patch("web_app.write_summary_note", return_value=None):
+            first = web_app.assistant_reply(web_app.AssistantRequest(
+                message="Summarise applicant A-102.", session_id=session_id))
+            follow_up = web_app.assistant_reply(web_app.AssistantRequest(
+                message="Is their income regular?", session_id=session_id))
+        self.assertEqual(first["applicant_id"], "A-102")
+        self.assertTrue(follow_up["follow_up"])
+        self.assertEqual(follow_up["applicant_id"], "A-102")
+        self.assertIn("3 of 3 active months", follow_up["reply"])
+        web_app._assistant_contexts.pop(session_id, None)
 
     def test_month_abbreviation_booking_displays_calendar_conflict(self):
         result = web_app.assistant_reply(web_app.AssistantRequest(

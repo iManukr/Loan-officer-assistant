@@ -47,7 +47,18 @@ def interpret_chat_request(message: str, applicants: list[dict], *, today: str) 
     masked = mask_sensitive_text(message, applicants)
     validate_outbound_payload(masked, applicants)
     system = (
-        "Extract the user's intent for a loan-officer assistant. Return exactly one JSON object, "
+        "You are the language-understanding component of a loan-officer assistant. Extract the "
+        "user's intent and requested details; you do not execute actions or make credit decisions. "
+        "The only supported tasks are summarizing an applicant, booking a call, moving a meeting, "
+        "and preparing an email draft. The calendar is only the local calendar.json file. Never "
+        "connect to or imply a real calendar. Emails are drafts for the local outbox only and must "
+        "never be described as sent. A loan officer must explicitly approve every calendar change "
+        "and email draft before it is saved. The application checks the local calendar for conflicts "
+        "and offers alternatives; never guess availability. If a date, time, applicant, meeting, or "
+        "email request is unclear, leave the corresponding field null so the application can ask a "
+        "follow-up question. Keep follow-up answers attached to the previous request when they fill "
+        "a missing detail; do not switch applicants or tasks without an explicit new request. "
+        "Return exactly one JSON object, "
         "with keys intent, applicant_id, date, time, old_date, old_time, duration_minutes, request. "
         "intent must be summary, book, move, email, or other. applicant_id must be A-101, A-102, "
         "A-103, or null. Dates must be YYYY-MM-DD and times 24-hour HH:MM; use null if the user "
@@ -88,25 +99,26 @@ def canonical_chat_command(plan: dict) -> str:
     intent = plan["intent"]
     applicant_id = plan.get("applicant_id")
     if intent == "summary":
-        return f"Summarize applicant {applicant_id}" if applicant_id else "Summarize applicant"
+        return f"Summarize applicant {applicant_id}" if applicant_id else ""
     if intent == "email":
-        if not applicant_id:
-            return "Email draft"
         request = plan.get("request")
-        return f"Email {applicant_id} asking for {request}" if request else f"Email {applicant_id}"
+        if applicant_id and request:
+            return f"Email {applicant_id} asking for {request}"
+        return ""
     if intent == "book":
-        if not applicant_id:
-            return "Book a follow-up call"
         date, time = plan.get("date"), plan.get("time")
-        duration = plan.get("duration_minutes") or 30
-        when = f" on {date} at {time}" if date and time else ""
-        return f"Book a {duration}-minute follow-up call with {applicant_id}{when}"
+        if applicant_id and date and time:
+            duration = plan.get("duration_minutes") or 30
+            return f"Book a {duration}-minute follow-up call with {applicant_id} on {date} at {time}"
+        return ""
     if intent == "move":
         old_date, old_time = plan.get("old_date"), plan.get("old_time")
         date, time = plan.get("date"), plan.get("time")
-        if applicant_id and old_date and old_time and date and time:
-            return f"Move {applicant_id} from {old_date} {old_time} to {date} {time}"
-        return "Move a meeting"
+        if old_date and old_time and date:
+            target_time = time or old_time
+            target = f" {applicant_id}" if applicant_id else ""
+            return f"Move{target} from {old_date} {old_time} to {date} {target_time}"
+        return ""
     return ""
 
 

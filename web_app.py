@@ -343,6 +343,51 @@ def _calendar_proposal(event, *, applicant_id=None, replace_event_id=None):
             }}
 
 
+def _summary_followup_reply(applicant_id, message, rows, applicants):
+    """Answer common short follow-ups from the last applicant's local summary."""
+    text = message.casefold()
+    detail_terms = ("what about", "tell me more", "explain", "why", "how about", "and the",
+                    "their", "his", "her", "income", "inflow", "outflow", "cash flow",
+                    "regular", "cadence", "betting", "gambling", "repayment", "loan",
+                    "balance", "score", "risk", "reason", "requested", "amount",
+                    "spending", "expenses", "decision")
+    if not any(term in text for term in detail_terms):
+        return None
+    person = applicant_by_id(applicant_id, applicants)
+    summary = applicant_summary(person, rows)
+    prefix = f"For {person['applicant_id']}, "
+    if re.search(r"\b(?:income|inflow|business|regular|cadence|cash flow)\b", text):
+        if summary["sufficient_income_evidence"]:
+            cadence = summary["reasons"][0].split("(", 1)[-1].rstrip(").")
+            evidence = (f"explicit business income was identified in {summary['income_months']} of "
+                        f"{summary['months']} active months; the observed pattern is {cadence}.")
+        else:
+            evidence = ("the statements did not establish an explicit business-income source, "
+                        "so income regularity cannot be assessed reliably.")
+        reply = f"{prefix}average monthly inflow was KES {summary['avg_in']:,.0f}; {evidence}"
+    elif re.search(r"\b(?:outflow|expenses|spending|money out|costs)\b", text):
+        reply = f"{prefix}average monthly outflow was KES {summary['avg_out']:,.0f} across the statement period."
+    elif re.search(r"\b(?:betting|gambling)\b", text):
+        reply = f"{prefix}identified betting spend was KES {summary['betting']:,.0f} across the statement period."
+    elif re.search(r"\b(?:repayment|repayments|existing loan|loan payment|debt)\b", text):
+        reply = f"{prefix}identified loan repayments were KES {summary['repayments']:,.0f} across the statement period."
+    elif re.search(r"\b(?:balance|low cash|cash buffer)\b", text):
+        reply = f"{prefix}{summary['low']} completed transactions had a balance of KES 100 or less."
+    elif re.search(r"\b(?:requested|amount|loan size)\b", text):
+        estimated = (f"KES {summary['recommendation']:,.0f} indicative" if summary["recommendation"] is not None
+                     else "no amount estimated because explicit business-income evidence is insufficient")
+        reply = (f"{prefix}requested KES {summary['requested']:,.0f}; the rules indicate {estimated}. "
+                 "This is decision support, not a lending decision.")
+    elif re.search(r"\b(?:score|risk|reason|why|decision)\b", text):
+        reasons = " ".join(f"{index}. {reason}" for index, reason in enumerate(summary["reasons"], 1))
+        reply = (f"{prefix}the indicative score is {summary['score']}/100 ({summary['band'].lower()} risk). "
+                 f"Main factors: {reasons} The officer makes the final decision.")
+    else:
+        reply = (f"Which part of {person['applicant_id']}’s summary should I explain: income, spending, "
+                 "betting, loan repayments, low balances, or score?")
+    return {"reply": reply, "applicant_id": person["applicant_id"], "follow_up": True}
+
+
 @app.post("/api/assistant")
 def assistant_reply(body: AssistantRequest):
     try:
@@ -350,11 +395,26 @@ def assistant_reply(body: AssistantRequest):
     except GuardrailError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     session_id = body.session_id
+    rows, _, applicants = dataset()
     if session_id:
         now = time.monotonic()
         for key in [key for key, value in _assistant_contexts.items() if value["expires"] <= now]:
             _assistant_contexts.pop(key, None)
         context = _assistant_contexts.get(session_id)
+        if context:
+            if context["stage"] == "summary_followup":
+                starts_new_request = re.search(
+                    r"\b(?:book|schedule|move|reschedule|email|draft|summari[sz]e?)\b|\bA-10[123]\b",
+                    message, re.I)
+                if not starts_new_request:
+                    answer = _summary_followup_reply(context["applicant_id"], message, rows, applicants)
+                    if answer:
+                        context["expires"] = now + 600
+                        return answer
+                _assistant_contexts.pop(session_id, None)
+                context = None
+        if session_id:
+            context = _assistant_contexts.get(session_id)
         if context:
             answer_id = re.search(r"\bA-10[123]\b", message, re.I)
             time_answer = re.search(
@@ -382,7 +442,6 @@ def assistant_reply(body: AssistantRequest):
             else:
                 # A new command replaces the pending clarification.
                 _assistant_contexts.pop(session_id, None)
-    rows, _, applicants = dataset()
     if os.getenv("GROQ_API_KEY", "").strip():
         calendar_today = load_json(DATA_DIR / "calendar.json").get("today", "2026-01-01")
         plan = interpret_chat_request(message, applicants, today=calendar_today)
@@ -534,10 +593,26 @@ def assistant_reply(body: AssistantRequest):
         else:
             reply = local_summary
             source = "local_rules_only"
+        if session_id:
+            _assistant_contexts[session_id] = {"stage": "summary_followup",
+                                              "applicant_id": person["applicant_id"],
+                                              "expires": time.monotonic() + 600}
         return {"reply": reply, "applicant_id": person["applicant_id"], "summary_source": source}
     audit_event("assistant_request", guardrail="read_only_tool_scope",
                 action_status="NO_SIDE_EFFECT", validation="PASSED")
-    return {"reply": "I can summarize an applicant by ID. Try ‘Summarize A-102’. Calendar changes and email drafts require an explicit review and approval."}
+    reply = (
+        "I’m Sauti. I can summarize an applicant, book a follow-up call, move an existing meeting, "
+        "or prepare an email draft. GPT-OSS can help interpret natural language when enabled; local "
+        "checks handle applicant details, calendar conflicts, and approvals.\n\n"
+        "I use only the local calendar.json file, check for clashes, and suggest open times. I ask "
+        "before saving any calendar change. Emails are never sent; approved drafts go only to the "
+        "local outbox/ folder. If a request is missing an applicant, meeting, date, or time, I’ll ask "
+        "you instead of guessing."
+    )
+    if VERCEL_READ_ONLY:
+        reply += ("\n\nThis Vercel preview can check availability, but cannot save calendar changes or "
+                  "email drafts. Run the app locally to save an approved change.")
+    return {"reply": reply}
 
 
 class AssistantApprovalRequest(BaseModel):

@@ -93,7 +93,11 @@ async function draftEmail(person) {
 }
 async function sendAssistant(message) {
   if(!message.trim())return;
-  const response=$('#assistant-response'); response.hidden=false; response.textContent='Preparing your request…';
+  const transcript=$('#assistant-response'); transcript.hidden=false;
+  const turn=document.createElement('article'); turn.className='assistant-turn';
+  const userMessage=document.createElement('div'); userMessage.className='assistant-user-bubble'; userMessage.textContent=message;
+  const response=document.createElement('div'); response.className='assistant-response'; response.setAttribute('aria-label','Sauti response'); response.textContent='Checking that for you…';
+  turn.append(userMessage,response); transcript.append(turn); turn.scrollIntoView({block:'nearest',behavior:'smooth'});
   try {
     const data=await api('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,session_id:assistantSession})});
     renderAssistantResponse(response,data);
@@ -118,7 +122,7 @@ function renderAssistantResponse(response,data) {
   response.innerHTML=`<div>${escapeHtml(data.reply)}</div>${summary}<div class="assistant-action-buttons"><button class="button button-dark assistant-approve" data-kind="${escapeHtml(action.kind)}" data-token="${escapeHtml(action.token)}">${action.kind==='email'?'Approve & save draft':'Approve calendar change'}</button><button class="button button-outline assistant-cancel" data-kind="${escapeHtml(action.kind)}" data-token="${escapeHtml(action.token)}">Cancel</button></div>`;
 }
 async function resolveAssistantAction(button,approved) {
-  const response=$('#assistant-response');
+  const response=button.closest('.assistant-turn')?.querySelector('.assistant-response')||$('#assistant-response');
   button.disabled=true;
   try {
     const data=await api('/api/assistant/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:button.dataset.token,approved})});
