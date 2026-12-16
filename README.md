@@ -70,6 +70,11 @@ calendar changes and email saving still require the existing explicit approval.
 Groq cannot write to the calendar or outbox directly. Invalid/unavailable model
 responses fall back to the current local command handling and email template.
 
+Ask Sauti's shared role, tone, privacy, human-review, and prompt-injection rules
+are in `assistant_core/prompts/loan_assistant.json` and are prepended to each
+Groq task prompt. Task-specific instructions still constrain each call to
+request parsing, project questions, summary wording, or email drafting.
+
 Chat text is sent to Groq after masking known applicant names/contact details.
 The summary wording request excludes identifiers, transaction descriptions,
 exact amounts, and scores. Review data handling requirements before using real
