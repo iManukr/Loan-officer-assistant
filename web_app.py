@@ -6,6 +6,7 @@ import time
 import re
 from datetime import datetime, timedelta
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -291,7 +292,7 @@ def _proposal_expiry(store):
 
 
 def _greeting_reply(message: str) -> str | None:
-    """Respond warmly to a standalone greeting without making an AI request."""
+    """Use the configured calendar timezone to choose the current daypart greeting."""
     match = re.fullmatch(
         r"\s*(?:good[\s-]*(morning|afternoon|afternon|afternnon|evening)|hello|hi|hey)"
         r"(?:[\s,]+(?:jane|sauti))?[\s,.!?]*",
@@ -299,15 +300,18 @@ def _greeting_reply(message: str) -> str | None:
     )
     if not match:
         return None
-    daypart = (match.group(1) or "").casefold()
-    if daypart == "morning":
+    calendar = load_json(DATA_DIR / "calendar.json")
+    timezone_name = calendar.get("timezone", "Africa/Nairobi")
+    try:
+        current_hour = datetime.now(ZoneInfo(timezone_name)).hour
+    except (ZoneInfoNotFoundError, TypeError):
+        current_hour = datetime.now().astimezone().hour
+    if 5 <= current_hour < 12:
         greeting = "Good morning"
-    elif daypart in {"afternoon", "afternon", "afternnon"}:
+    elif 12 <= current_hour < 17:
         greeting = "Good afternoon"
-    elif daypart == "evening":
-        greeting = "Good evening"
     else:
-        greeting = "Hello"
+        greeting = "Good evening"
     return (
         f"{greeting}, Jane! What can I help you with today? I can summarize an applicant’s "
         "statement, explain the assessment signals, book or move a follow-up, or prepare an email "

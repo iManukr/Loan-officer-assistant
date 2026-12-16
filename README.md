@@ -62,6 +62,8 @@ hyphen (for example, `a102`). Calendar changes are checked against the local
 include alternatives. Give an exact date and time for bookings—vague phrases
 such as “tomorrow afternoon” prompt a clarification. Email proposals are saved
 to `outbox/` only after approval and are never sent.
+Standalone greetings use the current time in the calendar's configured timezone
+to choose morning, afternoon, or evening.
 
 ### Optional Groq chat assistance
 
