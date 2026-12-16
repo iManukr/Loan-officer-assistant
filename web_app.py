@@ -231,6 +231,27 @@ def _proposal_expiry(store):
     return now
 
 
+def _greeting_reply(message: str) -> str | None:
+    """Respond warmly to a standalone greeting without making an AI request."""
+    match = re.fullmatch(
+        r"\s*(good\s*morning|good\s*afternoon|good\s*evening|hello|hi|hey)[\s,.!?]*",
+        message, re.I,
+    )
+    if not match:
+        return None
+    greeting_key = re.sub(r"\s+", "", match.group(1)).casefold()
+    greeting = {
+        "goodmorning": "Good morning",
+        "goodafternoon": "Good afternoon",
+        "goodevening": "Good evening",
+    }.get(greeting_key, "Hello")
+    return (
+        f"{greeting}, Jane! What can I help you with today? I can summarize an applicant’s "
+        "statement, explain the assessment signals, book or move a follow-up, or prepare an email "
+        "draft for your review. Any credit decision stays with you."
+    )
+
+
 def _exact_start(message: str, today):
     """Parse an explicit date and time; broad dayparts deliberately stay unclear."""
     date_match = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", message)
@@ -412,6 +433,9 @@ def assistant_reply(body: AssistantRequest):
         return {"reply": "Chat ended. Unapproved actions from this chat were cancelled. Send a new message to start again.",
                 "session_ended": True}
     rows, _, applicants = dataset()
+    greeting = _greeting_reply(message)
+    if greeting:
+        return {"reply": greeting, "intent": "greeting"}
     if session_id:
         now = time.monotonic()
         for key in [key for key, value in _assistant_contexts.items() if value["expires"] <= now]:
@@ -473,6 +497,12 @@ def assistant_reply(body: AssistantRequest):
                     return {"reply": answer, "source": "project_documentation"}
                 return {"reply": "I couldn’t get a grounded answer from the project notes just now. Try again, or check README.md and DECISIONS.md.",
                         "source": "project_documentation_unavailable"}
+            if plan.get("intent") == "greeting":
+                return {"reply": _greeting_reply(message) or "Hello, Jane! What can I help you with today? I can summarize an applicant, explain assessment signals, or help with follow-up tasks.",
+                        "intent": "greeting"}
+            if plan.get("intent") == "out_of_scope":
+                return {"reply": "I’m focused on loan assessment and follow-up work, so I can’t help with general questions like that. I can summarize an applicant’s statement, explain the assessment signals, book or move a follow-up, or prepare an email draft for your review.",
+                        "intent": "out_of_scope"}
             normalized = canonical_chat_command(plan)
             if normalized:
                 message = normalized
@@ -630,13 +660,10 @@ def assistant_reply(body: AssistantRequest):
     audit_event("assistant_request", guardrail="read_only_tool_scope",
                 action_status="NO_SIDE_EFFECT", validation="PASSED")
     reply = (
-        "I’m Sauti. I can summarize an applicant, book a follow-up call, move an existing meeting, "
-        "or prepare an email draft. GPT-OSS can help interpret requests and phrase summaries or "
-        "drafts; locally stored applicant records and calendar.json remain the source of facts.\n\n"
-        "I check the local calendar for clashes and suggest open times. I ask "
-        "before saving any calendar change. Emails are never sent; approved drafts go only to the "
-        "local outbox/ folder. If a request is missing an applicant, meeting, date, or time, I’ll ask "
-        "you instead of guessing."
+        "I’m focused on loan assessment and follow-up work, so I can’t help with general questions "
+        "outside that scope. I can summarize an applicant’s statement, explain the assessment signals, "
+        "book or move a follow-up, or prepare an email draft for your review. I check the local calendar "
+        "for clashes, ask before saving a change, and never send email. Any credit decision stays with you."
     )
     if VERCEL_READ_ONLY:
         reply += ("\n\nThis Vercel preview can check availability, but cannot save calendar changes or "

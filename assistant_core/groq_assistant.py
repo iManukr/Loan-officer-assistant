@@ -13,7 +13,10 @@ from .guardrails import (PrivacyError, audit_event, mask_sensitive_text,
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
-ALLOWED_INTENTS = {"summary", "book", "move", "email", "project_question", "other"}
+ALLOWED_INTENTS = {
+    "summary", "book", "move", "email", "project_question",
+    "greeting", "out_of_scope", "other",
+}
 logger = logging.getLogger(__name__)
 PROMPT_PATH = Path(__file__).parent / "prompts" / "loan_assistant.json"
 
@@ -96,9 +99,11 @@ def interpret_chat_request(message: str, applicants: list[dict], *, today: str) 
         "business facts. Do not use outside knowledge or invent applicant or calendar information. "
         "The supported tasks are summarizing an applicant, booking a call, moving a meeting, "
         "preparing an email draft, and answering questions about this project using its project "
-        "documentation only. For a question about the app, its design, safeguards, or limitations, "
-        "choose project_question and put the user's question in request. Do not answer general "
-        "questions unrelated to this project; choose other. The calendar is only the local calendar.json file. Never "
+        "documentation only. For a short greeting with no other request, choose greeting. For a "
+        "question about the app, its design, safeguards, or limitations, choose project_question and "
+        "put the user's question in request. For a question unrelated to loan assessment or the "
+        "assistant's supported workflow (for example, general trivia), choose out_of_scope. If the "
+        "message is unclear or does not fit these cases, choose other. The calendar is only the local calendar.json file. Never "
         "connect to or imply a real calendar. Emails are drafts for the local outbox only and must "
         "never be described as sent. A loan officer must explicitly approve every calendar change "
         "and email draft before it is saved. The application checks the local calendar for conflicts "
@@ -108,7 +113,7 @@ def interpret_chat_request(message: str, applicants: list[dict], *, today: str) 
         "a missing detail; do not switch applicants or tasks without an explicit new request. "
         "Return exactly one JSON object, "
         "with keys intent, applicant_id, date, time, old_date, old_time, duration_minutes, request. "
-        "intent must be summary, book, move, email, project_question, or other. applicant_id must be A-101, A-102, "
+        "intent must be summary, book, move, email, project_question, greeting, out_of_scope, or other. applicant_id must be A-101, A-102, "
         "A-103, or null. Dates must be YYYY-MM-DD and times 24-hour HH:MM; use null if the user "
         "did not give an unambiguous value. Today's date is " + today + ". Resolve relative dates "
         "only when unambiguous. duration_minutes is an integer from 1 to 480 or null. For email, "
