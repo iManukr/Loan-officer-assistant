@@ -53,11 +53,15 @@ and offer a locally saved email draft after explicit approval. Drafts are never
 sent. API documentation is available at `/api/docs`.
 
 The staff dashboard assistant also supports applicant summaries, calendar
-bookings and meeting moves, and email draft proposals. Calendar changes are
-checked against the local `data/calendar.json` file and are written only after
-approval; conflicting slots include alternatives. Give an exact date and time
-for bookings—vague phrases such as “tomorrow afternoon” prompt a clarification.
-Email proposals are saved to `outbox/` only after approval and are never sent.
+bookings and meeting moves, read-only meeting lookups, and email draft proposals.
+It can explain an applicant's indicative amount or compare assessment signals
+for officer review, but it cannot approve or decline a loan. Explicit applicant
+IDs switch the conversation to that applicant, including IDs typed without a
+hyphen (for example, `a102`). Calendar changes are checked against the local
+`data/calendar.json` file and are written only after approval; conflicting slots
+include alternatives. Give an exact date and time for bookings—vague phrases
+such as “tomorrow afternoon” prompt a clarification. Email proposals are saved
+to `outbox/` only after approval and are never sent.
 
 ### Optional Groq chat assistance
 

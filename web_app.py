@@ -39,10 +39,69 @@ def dataset():
 
 
 def applicant_by_id(applicant_id: str, applicants):
-    person = next((item for item in applicants if item["applicant_id"] == applicant_id.upper()), None)
+    normalized = _applicant_id_from_text(applicant_id) or applicant_id.upper()
+    person = next((item for item in applicants if item["applicant_id"] == normalized), None)
     if person is None:
         raise HTTPException(status_code=404, detail="Applicant not found")
     return person
+
+
+def _applicant_id_from_text(text: str) -> str | None:
+    """Accept the sample IDs with or without their display hyphen."""
+    match = re.search(r"\bA[\s-]?(10[123])\b", text, re.I)
+    return f"A-{match.group(1)}" if match else None
+
+
+def _portfolio_recommendation_reply(rows, applicants):
+    """Compare rule-based signals while leaving every lending decision to an officer."""
+    assessments = [(person, applicant_summary(person, rows)) for person in applicants]
+    supported = [(person, summary) for person, summary in assessments
+                 if summary["recommendation"] is not None and not summary["high_risk_flag"]]
+    lines = ["Based on the current rules, here is who may merit further human review:"]
+    if supported:
+        for person, summary in supported:
+            lines.append(
+                f"• {person['applicant_id']}: consider for officer review, with an indicative amount "
+                f"of KES {summary['recommendation']:,.0f} against KES {summary['requested']:,.0f} requested "
+                f"({summary['score']}/100, {summary['band'].lower()} risk band). This is not an approval."
+            )
+    for person, summary in assessments:
+        if summary["recommendation"] is None or summary["high_risk_flag"]:
+            reason = ("business-income evidence is insufficient, so no amount is estimated"
+                      if summary["recommendation"] is None else
+                      f"the current heuristic score is {summary['score']}/100 ({summary['band'].lower()} risk band)")
+            lines.append(
+                f"• {person['applicant_id']}: do not auto-approve; {reason}. Flag for human review, "
+                "not an automatic decline."
+            )
+    lines.append(
+        "These are unvalidated decision-support signals, not a final grant/decline decision. "
+        "Verify the evidence and make the lending decision as the officer."
+    )
+    return {"reply": "\n".join(lines), "intent": "portfolio_guidance"}
+
+
+def _calendar_question_reply(applicant_id: str, applicants):
+    """Answer calendar questions from the local sample calendar without exposing contacts."""
+    person = applicant_by_id(applicant_id, applicants)
+    calendar = load_json(DATA_DIR / "calendar.json")
+    matches = [event for event in calendar.get("events", [])
+               if applicant_id.casefold() in event.get("title", "").casefold()
+               or person["email"].casefold() in
+               [address.casefold() for address in event.get("attendees", [])]]
+    if not matches:
+        return {"reply": f"I don’t see a meeting for {applicant_id} in the local sample calendar.",
+                "applicant_id": applicant_id, "intent": "calendar_question"}
+    details = []
+    for event in sorted(matches, key=lambda item: item.get("start", "")):
+        start = datetime.fromisoformat(event["start"])
+        end = datetime.fromisoformat(event["end"])
+        details.append(
+            f"{event['title']} — {start:%A, %B %d, %Y}, {start:%H:%M}–{end:%H:%M} "
+            f"({calendar.get('timezone', 'local time')})"
+        )
+    return {"reply": f"The local sample calendar lists for {applicant_id}: " + "; ".join(details) + ".",
+            "applicant_id": applicant_id, "intent": "calendar_question"}
 
 
 def applicant_payload(person, rows):
@@ -372,14 +431,30 @@ def _summary_followup_reply(applicant_id, message, rows, applicants):
     detail_terms = ("what about", "tell me more", "explain", "why", "how about", "and the",
                     "their", "his", "her", "income", "inflow", "outflow", "cash flow",
                     "regular", "cadence", "betting", "gambling", "repayment", "loan",
-                    "balance", "score", "risk", "reason", "requested", "amount",
+                    "balance", "score", "risk", "reason", "requested", "amount", "recommend",
+                    "grant", "give", "approve", "decline", "should",
                     "spending", "expenses", "decision")
     if not any(term in text for term in detail_terms):
         return None
     person = applicant_by_id(applicant_id, applicants)
     summary = applicant_summary(person, rows)
     prefix = f"For {person['applicant_id']}, "
-    if re.search(r"\b(?:income|inflow|business|regular|cadence|cash flow)\b", text):
+    if re.search(r"\b(?:recommend(?:ation)?|grant|give|approve|decline|should)\b", text):
+        if summary["recommendation"] is None:
+            reply = (
+                f"{prefix}I can’t support an indicative loan amount yet because explicit business-income "
+                "evidence is insufficient. The current assessment is flagged for human review; this is "
+                "not an automatic decline."
+            )
+        else:
+            reply = (
+                f"{prefix}the rules indicate KES {summary['recommendation']:,.0f} as an indicative amount "
+                f"for officer review against KES {summary['requested']:,.0f} requested. The score is "
+                f"{summary['score']}/100 ({summary['band'].lower()} risk band). Main signals: "
+                f"{summary['reasons'][0]} {summary['reasons'][1]} This is not an approval; verify the "
+                "evidence and make the final decision as the loan officer."
+            )
+    elif re.search(r"\b(?:income|inflow|business|regular|cadence|cash flow)\b", text):
         if summary["sufficient_income_evidence"]:
             cadence = summary["reasons"][0].split("(", 1)[-1].rstrip(").")
             evidence = (f"explicit business income was identified in {summary['income_months']} of "
@@ -444,9 +519,9 @@ def assistant_reply(body: AssistantRequest):
         if context:
             if context["stage"] == "summary_followup":
                 starts_new_request = re.search(
-                    r"\b(?:book|schedule|move|reschedule|email|draft|summari[sz]e?)\b|\bA-10[123]\b",
+                    r"\b(?:book|schedule|move|reschedule|email|draft|summari[sz]e?|recommend|grant|give|approve|decline|meeting|appointment|calendar)\b",
                     message, re.I)
-                if not starts_new_request:
+                if not starts_new_request and not _applicant_id_from_text(message):
                     answer = _summary_followup_reply(context["applicant_id"], message, rows, applicants)
                     if answer:
                         # A completed follow-up answers the current task. Drop its
@@ -458,7 +533,7 @@ def assistant_reply(body: AssistantRequest):
         if session_id:
             context = _assistant_contexts.get(session_id)
         if context:
-            answer_id = re.search(r"\bA-10[123]\b", message, re.I)
+            answer_id = _applicant_id_from_text(message)
             time_answer = re.search(
                 r"\b(?:20\d{2}-\d{2}-\d{2}|\d{1,2}:[0-5]\d|\d{1,2}\s*(?:am|pm)|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
                 message, re.I)
@@ -466,9 +541,9 @@ def assistant_reply(body: AssistantRequest):
                 if re.search(r"\b(?:e-?mail|draft)\b", context["message"], re.I):
                     request_match = re.search(r"\basking\s+for\s+(.+?)[?.!]*$", context["message"], re.I)
                     request_text = f" asking for {request_match.group(1).strip().rstrip('?.! ')}" if request_match else ""
-                    message = f"Email {answer_id.group().upper()}{request_text}"
+                    message = f"Email {answer_id}{request_text}"
                 elif re.search(r"\b(?:summar|summary|score|risk)\b", context["message"], re.I):
-                    message = f"Summarize applicant {answer_id.group().upper()}"
+                    message = f"Summarize applicant {answer_id}"
                 else:
                     message = f"{context['message']} {message}"
                 _assistant_contexts.pop(session_id, None)
@@ -484,6 +559,32 @@ def assistant_reply(body: AssistantRequest):
             else:
                 # A new command replaces the pending clarification.
                 _assistant_contexts.pop(session_id, None)
+
+    applicant_id = _applicant_id_from_text(message)
+    portfolio_request = re.search(
+        r"\b(?:who|which|compare|portfolio)\b.{0,100}\b(?:applicants?|loan|grant|give|approve|decline|recommend)\b|"
+        r"\b(?:recommendations?|grant|approve|decline)\b.{0,100}\b(?:applicants?|loans?)\b",
+        message, re.I,
+    )
+    if portfolio_request and not applicant_id:
+        return _portfolio_recommendation_reply(rows, applicants)
+
+    if applicant_id and re.search(
+        r"\b(?:recommend(?:ation)?|grant|give|approve|decline|should)\b", message, re.I
+    ):
+        return _summary_followup_reply(applicant_id, message, rows, applicants)
+
+    meeting_lookup = (
+        re.search(r"\b(?:meeting|appointment|follow[- ]?up call|site visit)\b", message, re.I)
+        and re.search(r"\b(?:when|what time|what date|scheduled|upcoming|tell me about|check)\b", message, re.I)
+        and not re.search(r"\b(?:book|schedule|move|reschedule|cancel)\b", message, re.I)
+    )
+    if meeting_lookup:
+        if not applicant_id:
+            return {"reply": "Which applicant’s meeting should I look up? You can say A-101, A-102, or A-103.",
+                    "intent": "calendar_question"}
+        return _calendar_question_reply(applicant_id, applicants)
+
     if os.getenv("GROQ_API_KEY", "").strip():
         calendar_today = load_json(DATA_DIR / "calendar.json").get("today", "2026-01-01")
         plan = interpret_chat_request(message, applicants, today=calendar_today)
@@ -506,12 +607,10 @@ def assistant_reply(body: AssistantRequest):
             normalized = canonical_chat_command(plan)
             if normalized:
                 message = normalized
-    match = re.search(r"A-10[123]", message, re.I)
-
     # Actions are parsed before applicant lookup so scheduling/email requests
     # mentioning an applicant are never mistaken for summary requests.
     if re.search(r"\b(?:e-?mail|draft)\b", message, re.I):
-        if not match:
+        if not applicant_id:
             if session_id:
                 _assistant_contexts[session_id] = {"stage": "applicant", "message": message,
                                                   "expires": time.monotonic() + 600}
@@ -527,7 +626,7 @@ def assistant_reply(body: AssistantRequest):
         if VERCEL_READ_ONLY:
             return {"reply": "This Vercel preview cannot save email drafts to the local outbox. Run the app locally to prepare and save an approved draft.",
                     "status": "READ_ONLY"}
-        proposal = create_draft(DraftRequest(applicant_id=match.group().upper(), request=request))
+        proposal = create_draft(DraftRequest(applicant_id=applicant_id, request=request))
         if session_id:
             _pending_email_approvals[proposal["approval_token"]]["session_id"] = session_id
         return {"reply": "Review the draft proposal. It will be saved to the local outbox only and will not be sent.",
@@ -545,8 +644,8 @@ def assistant_reply(body: AssistantRequest):
         calendar = load_json(calendar_path)
         today = datetime.fromisoformat(calendar["today"]).date()
         move_applicant = None
-        if match:
-            move_applicant = applicant_by_id(match.group().upper(), applicants)
+        if applicant_id:
+            move_applicant = applicant_by_id(applicant_id, applicants)
         parts = re.search(r"\bfrom\s+(.+?)\s+to\s+(.+)$", message, re.I)
         if parts:
             old_start = _move_date_time(parts.group(1), today)
@@ -599,7 +698,7 @@ def assistant_reply(body: AssistantRequest):
                                   replace_event_id=event["id"], session_id=session_id)
 
     if re.search(r"\b(?:book|schedule|set up)\b", message, re.I):
-        if not match:
+        if not applicant_id:
             if session_id:
                 _assistant_contexts[session_id] = {"stage": "applicant", "message": message,
                                                   "expires": time.monotonic() + 600}
@@ -622,26 +721,29 @@ def assistant_reply(body: AssistantRequest):
         end = start + timedelta(minutes=duration)
         conflict = find_conflict(calendar["events"], start, end)
         if conflict:
-            person = applicant_by_id(match.group().upper(), applicants)
+            person = applicant_by_id(applicant_id, applicants)
             options = suggestions(calendar["events"], start, duration)
             choices = [f"Book a {duration}-minute follow-up call with {person['applicant_id']} on {option:%Y-%m-%d at %H:%M}"
                        for option in options]
             return _calendar_conflict_reply(calendar["events"], start, duration, conflict, choices=choices)
-        person = applicant_by_id(match.group().upper(), applicants)
+        person = applicant_by_id(applicant_id, applicants)
         event = {"title": f"Follow-up call: {person['applicant_id']}",
                  "start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes"),
                  "attendees": [person["email"]]}
         return _calendar_proposal(event, applicant_id=person["applicant_id"], session_id=session_id)
 
-    summary_intent = bool(re.search(r"\b(?:summar(?:y|ize|ise)?|score|risk|applicant)\b", message, re.I))
+    summary_intent = bool(re.search(
+        r"\b(?:summar(?:y|ize|ise)?|score|risk|applicant|loan|recommend(?:ation)?|grant|give|approve|decline)\b",
+        message, re.I,
+    ))
     if summary_intent:
-        if not match:
+        if not applicant_id:
             if session_id:
                 _assistant_contexts[session_id] = {"stage": "applicant", "message": message,
                                                   "expires": time.monotonic() + 600}
             return {"reply": "Which applicant would you like me to summarize? Choose a sample profile below.",
                     "choices": ["A-101", "A-102", "A-103"]}
-        person = applicant_by_id(match.group().upper(), applicants)
+        person = applicant_by_id(applicant_id, applicants)
         assessment = applicant_summary(person, rows)
         local_summary = format_summary(person, assessment)
         note = write_summary_note(assessment, person)
