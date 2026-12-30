@@ -82,14 +82,18 @@ def _portfolio_recommendation_reply(rows, applicants):
     return {"reply": "\n".join(lines), "intent": "portfolio_guidance"}
 
 
-def _calendar_question_reply(applicant_id: str, applicants):
+def _calendar_question_reply(applicant_id: str | None, applicants):
     """Answer calendar questions from the local sample calendar without exposing contacts."""
-    person = applicant_by_id(applicant_id, applicants)
     calendar = load_json(DATA_DIR / "calendar.json")
-    matches = [event for event in calendar.get("events", [])
-               if applicant_id.casefold() in event.get("title", "").casefold()
-               or person["email"].casefold() in
-               [address.casefold() for address in event.get("attendees", [])]]
+    events = calendar.get("events", [])
+    if applicant_id:
+        person = applicant_by_id(applicant_id, applicants)
+        matches = [event for event in events
+                   if applicant_id.casefold() in event.get("title", "").casefold()
+                   or person["email"].casefold() in
+                   [address.casefold() for address in event.get("attendees", [])]]
+    else:
+        matches = events
     if not matches:
         return {"reply": f"I don’t see a meeting for {applicant_id} in the local sample calendar.",
                 "applicant_id": applicant_id, "intent": "calendar_question"}
@@ -101,7 +105,9 @@ def _calendar_question_reply(applicant_id: str, applicants):
             f"{event['title']} — {start:%A, %B %d, %Y}, {start:%H:%M}–{end:%H:%M} "
             f"({calendar.get('timezone', 'local time')})"
         )
-    return {"reply": f"The local sample calendar lists for {applicant_id}: " + "; ".join(details) + ".",
+    prefix = (f"The local sample calendar lists for {applicant_id}: " if applicant_id
+              else "The local sample calendar lists these meetings: ")
+    return {"reply": prefix + "; ".join(details) + ".",
             "applicant_id": applicant_id, "intent": "calendar_question"}
 
 
@@ -583,14 +589,13 @@ def assistant_reply(body: AssistantRequest):
         return _summary_followup_reply(applicant_id, message, rows, applicants)
 
     meeting_lookup = (
-        re.search(r"\b(?:meeting|appointment|follow[- ]?up call|site visit)\b", message, re.I)
-        and re.search(r"\b(?:when|what time|what date|scheduled|upcoming|tell me about|check)\b", message, re.I)
+        re.search(r"\b(?:meetings?|appointments?|follow[- ]?up calls?|site visits?)\b", message, re.I)
+        and re.search(r"\b(?:when|what time|what date|scheduled|upcoming|tell me about|check|list|show|display|all)\b", message, re.I)
         and not re.search(r"\b(?:book|schedule|move|reschedule|cancel)\b", message, re.I)
     )
     if meeting_lookup:
         if not applicant_id:
-            return {"reply": "Which applicant’s meeting should I look up? You can say A-101, A-102, or A-103.",
-                    "intent": "calendar_question"}
+            return _calendar_question_reply(None, applicants)
         return _calendar_question_reply(applicant_id, applicants)
 
     if os.getenv("GROQ_API_KEY", "").strip():
